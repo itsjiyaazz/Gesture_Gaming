@@ -1,8 +1,7 @@
 import "./App.css";
-import React, { useRef, useEffect, useState } from "react";
+import React, { useRef, useEffect } from "react";
 import Webcam from "react-webcam";
 import { drawHand } from "./utilities";
-import * as tf from "@tensorflow/tfjs";
 import * as handpose from "@tensorflow-models/handpose";
 import * as fp from "fingerpose";
 
@@ -18,37 +17,29 @@ import { Moveup } from "./moveup";
 function Game() {
   const webcamRef = useRef(null);
   const canvasRef = useRef(null);
-  const [cnnModel, setCnnModel] = useState(null);
 
   useEffect(() => {
-    const loadModels = async () => {
-      const handposeModel = await handpose.load();
-      console.log(" Handpose model loaded.");
-
-      const loadedCNN = await tf.loadLayersModel("/tfjs_model/model.json");
-      setCnnModel(loadedCNN);
-      console.log(" CNN model loaded.");
-
-      setInterval(() => detect(handposeModel), 200);
-    };
+    let interval;
 
     const detect = async (handposeModel) => {
       if (
         webcamRef.current &&
+        webcamRef.current.video &&
         webcamRef.current.video.readyState === 4
       ) {
         const video = webcamRef.current.video;
+
         const videoWidth = video.videoWidth;
         const videoHeight = video.videoHeight;
 
         video.width = videoWidth;
         video.height = videoHeight;
+
         canvasRef.current.width = videoWidth;
         canvasRef.current.height = videoHeight;
 
         const hand = await handposeModel.estimateHands(video);
 
-        
         if (hand.length > 0) {
           const GE = new fp.GestureEstimator([
             Stop,
@@ -58,41 +49,37 @@ function Game() {
             Moveup,
             Movedown,
           ]);
+
           const gesture = await GE.estimate(hand[0].landmarks, 7);
 
-          if (gesture.gestures.length > 0) {
-            const confidence = gesture.gestures.map((pred) => pred.confidence);
-            const maxConfidence = confidence.indexOf(Math.max(...confidence));
-            const gestureName = gesture.gestures[maxConfidence].name;
+          if (gesture.gestures && gesture.gestures.length > 0) {
+            const confidence = gesture.gestures.map(
+              (pred) => pred.confidence
+            );
 
-            document.getElementById("insert").innerHTML = gestureName;
-            console.log("✋ Fingerpose:", gestureName);
+            const maxConfidence = confidence.indexOf(
+              Math.max(...confidence)
+            );
+
+            const gestureName =
+              gesture.gestures[maxConfidence].name;
+
+            const insertElement =
+              document.getElementById("insert");
+
+            if (insertElement) {
+              insertElement.innerHTML = gestureName;
+            }
+
+            console.log("Gesture:", gestureName);
 
             if (window.unityInstance) {
-              window.unityInstance.SendMessage("GameManager", "ReceiveGesture", gestureName);
+              window.unityInstance.SendMessage(
+                "GameManager",
+                "ReceiveGesture",
+                gestureName
+              );
             }
-          }
-        }
-
-        // === CNN IMAGE CLASSIFIER ===
-        if (cnnModel) {
-          const imageTensor = tf.browser
-            .fromPixels(video)
-            .resizeNearestNeighbor([128, 128])
-            .toFloat()
-            .div(255.0)
-            .expandDims();
-
-          const prediction = cnnModel.predict(imageTensor);
-          const predictionArray = await prediction.data();
-          const classIndex = predictionArray.indexOf(Math.max(...predictionArray));
-
-          console.log("🧠 CNN predicted class index:", classIndex);
-
-          // OPTIONAL: Replace this with a class map (e.g., 0 = 'Stop', 1 = 'Left'...)
-          const cnnGesture = `Class-${classIndex}`;
-          if (window.unityInstance) {
-            window.unityInstance.SendMessage("GameManager", "ReceiveGesture", cnnGesture);
           }
         }
 
@@ -101,12 +88,30 @@ function Game() {
       }
     };
 
+    const loadModels = async () => {
+      try {
+        const handposeModel = await handpose.load();
+        console.log("Handpose model loaded");
+
+        interval = setInterval(() => {
+          detect(handposeModel);
+        }, 200);
+      } catch (error) {
+        console.error("Model loading error:", error);
+      }
+    };
+
     loadModels();
+
+    return () => {
+      if (interval) clearInterval(interval);
+    };
   }, []);
 
   return (
     <div className="App">
       <UnityViewer />
+
       <header className="App-header">
         <Webcam
           ref={webcamRef}
@@ -121,6 +126,7 @@ function Game() {
             transform: "scaleX(-1)",
           }}
         />
+
         <canvas
           ref={canvasRef}
           style={{
@@ -134,6 +140,7 @@ function Game() {
             transform: "scaleX(-1)",
           }}
         />
+
         <div id="insert" style={{ display: "none" }}></div>
       </header>
     </div>
@@ -141,4 +148,3 @@ function Game() {
 }
 
 export default Game;
-
